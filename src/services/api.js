@@ -1,4 +1,6 @@
-const API_BASE = '/api';
+const DEFAULT_BACKEND_URL = 'https://gopi-murruku.onrender.com';
+const rawBase = (import.meta.env.VITE_API_URL || DEFAULT_BACKEND_URL).trim();
+const API_BASE = `${rawBase.replace(/\/+$/, '').replace(/\/api$/, '')}/api`;
 
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
