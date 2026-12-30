@@ -29,9 +29,10 @@ export function printDirectBill(billToPrint, settings = {}, onAfterPrint) {
   const dateStr = billToPrint.date || billDate.toLocaleDateString('ta-IN');
   const timeStr = billToPrint.time || billDate.toLocaleTimeString('ta-IN');
 
-  const shopNameTa = settings?.shopNameTa || 'கோபி முறுக்கு';
-  const shopPhone = settings?.phone || '';
-  const shopAddress = settings?.address || '';
+  const shopNameTa = settings?.shopNameTa || 'நந்தினி ஸ்நாக்ஸ்';
+  const taglineTa = settings?.taglineTa || 'சுவைகளின் அரசி';
+  const shopPhone = settings?.phone || '89738 47743';
+  const shopAddress = settings?.address || 'காட்டூர் வீதி, டி என் பாளையம், கோபி, ஈரோடு- 638506';
   const footerNote =
     settings?.billFooterNoteTa || 'எங்கள் தின்பண்டங்களை வாங்கியதற்கு நன்றி! மீண்டும் வருக...';
   const paperWidth = settings?.printerType === '58mm' ? '58mm' : '80mm';
@@ -125,6 +126,7 @@ export function printDirectBill(billToPrint, settings = {}, onAfterPrint) {
       <body>
         <div class="header">
           <p class="shop-name">${shopNameTa}</p>
+          ${taglineTa ? `<p class="contact" style="font-weight:bold;">${taglineTa}</p>` : ''}
           <p class="bill-title">கேஷ் பில்</p>
           ${shopAddress ? `<p class="contact">${shopAddress}</p>` : ''}
           ${shopPhone ? `<p class="contact">தொலைபேசி: ${shopPhone}</p>` : ''}

@@ -217,7 +217,7 @@ export default function Settings({
                   🧾 Bills: <strong>{billsCount}</strong>
                 </span>
                 <span style={{ fontSize: '12.5px', background: '#f0fdf4', color: '#166534', padding: '5px 10px', borderRadius: '4px' }}>
-                  🗄️ Storage: <strong>MongoDB (gopi_muruku_billing)</strong>
+                  🗄️ Storage: <strong>MongoDB Atlas (nandhini_snacks_billing)</strong>
                 </span>
               </div>
 

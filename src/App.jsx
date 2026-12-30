@@ -161,7 +161,7 @@ export default function App() {
         }}
       >
         <h2 style={{ color: '#2563eb', fontWeight: 800, fontSize: '24px' }}>
-          GOPI MURUKKU BILLING
+          NANDHINI SNACKS BILLING
         </h2>
         <p style={{ color: '#64748b', fontSize: '14px' }}>
           Connecting to MongoDB database...
@@ -175,7 +175,7 @@ export default function App() {
       {/* Top Navigation */}
       <nav className="main-nav-bar no-print">
         <div className="brand-pill">
-          <span>கோபி முறுக்கு</span>
+          <span>{settings?.shopNameTa || 'நந்தினி ஸ்நாக்ஸ்'}</span>
         </div>
 
         <button

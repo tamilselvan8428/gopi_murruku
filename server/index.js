@@ -13,9 +13,11 @@ import settingsRouter, { getOrCreateSettings } from './routes/settings.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export async function startServer(port = process.env.PORT || 5000) {
+export async function startServer(port) {
   await connectDB();
   await getOrCreateSettings();
+
+  const PORT = port || process.env.PORT || 5000;
 
   const app = express();
   app.use(cors());
@@ -42,8 +44,8 @@ export async function startServer(port = process.env.PORT || 5000) {
   }
 
   return new Promise((resolve) => {
-    const server = app.listen(port, '127.0.0.1', () => {
-      console.log(`[Server] Gopi Murukku API running at http://127.0.0.1:${port}`);
+    const server = app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Gopi Murukku API running on port ${PORT}`);
       resolve(server);
     });
   });
