@@ -116,7 +116,7 @@ export default function BillingScreen({
 
     if (!activeBill.isEdit) {
       const cached = customers.find((c) => c.customerKey === cleanCustName.toLowerCase());
-      if (cached) setOldBalance(Number(cached.balance) || 0);
+      setOldBalance(cached ? Number(cached.balance) || 0 : 0);
     }
 
     let cancelled = false;
@@ -632,7 +632,7 @@ export default function BillingScreen({
       amountPaid: hasCustomer
         ? activeBill.isEdit
           ? Number(activeBill.amountPaid || 0)
-          : 0
+          : Number(itemsTotal.toFixed(2))
         : Number(itemsTotal.toFixed(2)),
       discount: 0,
       taxAmount: 0,

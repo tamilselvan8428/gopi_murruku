@@ -6,9 +6,14 @@ const customerPaymentSchema = new mongoose.Schema(
     customerKey: { type: String, required: true, index: true },
     date: { type: String, required: true },
     amount: { type: Number, required: true, min: 0 },
+    entryType: {
+      type: String,
+      enum: ['payment', 'add'],
+      default: 'payment'
+    },
     paymentMode: {
       type: String,
-      enum: ['Cash', 'GPay', 'PhonePe'],
+      enum: ['Cash', 'GPay', 'PhonePe', 'Manual'],
       default: 'Cash'
     },
     note: { type: String, trim: true, default: '' }

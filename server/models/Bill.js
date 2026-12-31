@@ -31,6 +31,7 @@ const billSchema = new mongoose.Schema(
     netTotal: { type: Number, default: 0 },
     amountPaid: { type: Number, default: 0 },
     balanceAfter: { type: Number, default: 0 },
+    affectsOldBalance: { type: Boolean, default: true },
     discount: { type: Number, default: 0 },
     taxRate: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },

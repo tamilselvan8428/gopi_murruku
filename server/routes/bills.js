@@ -1,6 +1,7 @@
 import express from 'express';
 import { Bill } from '../models/Bill.js';
 import { Counter } from '../models/Counter.js';
+import { Customer } from '../models/Customer.js';
 import { ensureUniqueCustomer, getCustomerBalanceByKey, normalizeCustomerKey } from './customers.js';
 
 const router = express.Router();
@@ -124,15 +125,19 @@ router.post('/', async (req, res) => {
     let balanceAfter = 0;
 
     if (customerKey) {
-      const cust = await ensureUniqueCustomer(cleanCustomerName, customerPhone);
-      canonicalCustomerName = cust.name;
-      previousBalance = await getCustomerBalanceByKey(cust.customerKey);
-      netTotal = Number((computedSubtotal + previousBalance).toFixed(2));
-      resolvedAmountPaid =
-        amountPaid !== undefined && amountPaid !== '' && !isNaN(Number(amountPaid))
-          ? Number(amountPaid)
-          : 0;
-      balanceAfter = Number((computedSubtotal - resolvedAmountPaid).toFixed(2));
+      const existingDoc = await Customer.findOne({ customerKey });
+      if (existingDoc?.isDeleted) {
+        canonicalCustomerName = cleanCustomerName;
+        previousBalance = 0;
+        netTotal = computedSubtotal;
+      } else {
+        const cust = existingDoc || (await ensureUniqueCustomer(cleanCustomerName, customerPhone));
+        canonicalCustomerName = cust.name;
+        previousBalance = await getCustomerBalanceByKey(cust.customerKey);
+        netTotal = Number((computedSubtotal + previousBalance).toFixed(2));
+      }
+      resolvedAmountPaid = computedSubtotal;
+      balanceAfter = 0;
     }
 
     const bill = await Bill.create({
@@ -150,6 +155,7 @@ router.post('/', async (req, res) => {
       netTotal,
       amountPaid: resolvedAmountPaid,
       balanceAfter,
+      affectsOldBalance: false,
       discount: Number(discount || 0),
       taxRate: Number(taxRate || 0),
       taxAmount: Number(taxAmount || 0),
@@ -213,6 +219,8 @@ router.put('/:id', async (req, res) => {
       customerName !== undefined ? String(customerName).trim() : existing.customerName;
     const customerKey = normalizeCustomerKey(cleanCustomerName);
 
+    const affectsOldBalance = existing.affectsOldBalance !== false;
+
     let canonicalCustomerName = 'Cash';
     let previousBalance = 0;
     let netTotal = computedSubtotal;
@@ -220,15 +228,28 @@ router.put('/:id', async (req, res) => {
     let balanceAfter = 0;
 
     if (customerKey) {
-      const cust = await ensureUniqueCustomer(cleanCustomerName, customerPhone);
-      canonicalCustomerName = cust.name;
-      previousBalance = await getCustomerBalanceByKey(cust.customerKey, existing._id);
-      netTotal = Number((computedSubtotal + previousBalance).toFixed(2));
-      resolvedAmountPaid =
-        amountPaid !== undefined && amountPaid !== '' && !isNaN(Number(amountPaid))
-          ? Number(amountPaid)
-          : Number(existing.amountPaid || 0);
-      balanceAfter = Number((computedSubtotal - resolvedAmountPaid).toFixed(2));
+      const existingDoc = await Customer.findOne({ customerKey });
+      if (existingDoc?.isDeleted) {
+        canonicalCustomerName = cleanCustomerName;
+        previousBalance = 0;
+        netTotal = computedSubtotal;
+      } else {
+        const cust = existingDoc || (await ensureUniqueCustomer(cleanCustomerName, customerPhone));
+        canonicalCustomerName = cust.name;
+        previousBalance = await getCustomerBalanceByKey(cust.customerKey, existing._id);
+        netTotal = Number((computedSubtotal + previousBalance).toFixed(2));
+      }
+
+      if (affectsOldBalance) {
+        resolvedAmountPaid =
+          amountPaid !== undefined && amountPaid !== '' && !isNaN(Number(amountPaid))
+            ? Number(amountPaid)
+            : Number(existing.amountPaid || 0);
+        balanceAfter = Number((computedSubtotal - resolvedAmountPaid).toFixed(2));
+      } else {
+        resolvedAmountPaid = computedSubtotal;
+        balanceAfter = 0;
+      }
     }
 
     const updated = await Bill.findByIdAndUpdate(

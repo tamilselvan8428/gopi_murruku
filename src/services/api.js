@@ -43,6 +43,8 @@ export const api = {
     request('/customers', { method: 'POST', body: JSON.stringify(data) }),
   updateCustomer: (id, data) =>
     request(`/customers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteCustomer: (id) =>
+    request(`/customers/${id}`, { method: 'DELETE' }),
   getCustomerBalance: (name, excludeBillId = '') =>
     request(
       `/customers/balance?name=${encodeURIComponent(name || '')}${

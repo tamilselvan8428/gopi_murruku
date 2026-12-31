@@ -44,14 +44,19 @@ export async function ensureUniqueCustomer(name, phone = '') {
 export async function getCustomerBalanceByKey(customerKey, excludeBillId = null) {
   if (!customerKey) return 0;
 
-  const billFilter = { customerKey };
+  const customerDoc = await Customer.findOne({ customerKey }).select('isDeleted');
+  if (customerDoc?.isDeleted) {
+    return 0;
+  }
+
+  const billFilter = { customerKey, affectsOldBalance: { $ne: false } };
   if (excludeBillId) {
     billFilter._id = { $ne: excludeBillId };
   }
 
   const [bills, payments] = await Promise.all([
     Bill.find(billFilter).select('subtotal amountPaid'),
-    CustomerPayment.find({ customerKey }).select('amount')
+    CustomerPayment.find({ customerKey }).select('amount entryType')
   ]);
 
   let totalBilled = 0;
@@ -61,15 +66,20 @@ export async function getCustomerBalanceByKey(customerKey, excludeBillId = null)
     totalPaidOnBills += Number(b.amountPaid) || 0;
   }
 
+  let manualAdded = 0;
   let standalonePaid = 0;
   for (const p of payments) {
-    standalonePaid += Number(p.amount) || 0;
+    if (p.entryType === 'add') {
+      manualAdded += Number(p.amount) || 0;
+    } else {
+      standalonePaid += Number(p.amount) || 0;
+    }
   }
 
-  return Number((totalBilled - totalPaidOnBills - standalonePaid).toFixed(2));
+  return Number((totalBilled + manualAdded - totalPaidOnBills - standalonePaid).toFixed(2));
 }
 
-// GET all unique customers with aggregated balances
+// GET all unique active customers with aggregated balances
 router.get('/', async (req, res) => {
   try {
     const [customerDocs, bills, payments] = await Promise.all([
@@ -78,8 +88,13 @@ router.get('/', async (req, res) => {
       CustomerPayment.find().sort({ createdAt: -1 })
     ]);
 
+    const deletedKeys = new Set();
     const map = {};
     for (const c of customerDocs) {
+      if (c.isDeleted) {
+        deletedKeys.add(c.customerKey);
+        continue;
+      }
       map[c.customerKey] = {
         id: c._id.toString(),
         customerKey: c.customerKey,
@@ -93,12 +108,16 @@ router.get('/', async (req, res) => {
       };
     }
 
-    // Backfill any legacy bills not yet in Customer collection
+    // Aggregate bills (only legacy bills with affectsOldBalance !== false affect balance)
     for (const b of bills) {
       const key = normalizeCustomerKey(b.customerKey || b.customerName);
-      if (!key) continue;
+      if (!key || deletedKeys.has(key)) continue;
       if (!map[key]) {
         const created = await ensureUniqueCustomer(b.customerName, b.customerPhone);
+        if (created?.isDeleted) {
+          deletedKeys.add(key);
+          continue;
+        }
         map[key] = {
           id: created?._id?.toString() || '',
           customerKey: key,
@@ -112,16 +131,22 @@ router.get('/', async (req, res) => {
         };
       }
       map[key].billsCount += 1;
-      map[key].totalBilled += Number(b.subtotal) || 0;
-      map[key].totalPaid += Number(b.amountPaid) || 0;
+      if (b.affectsOldBalance !== false) {
+        map[key].totalBilled += Number(b.subtotal) || 0;
+        map[key].totalPaid += Number(b.amountPaid) || 0;
+      }
       if (!map[key].lastDate) map[key].lastDate = b.date;
     }
 
     for (const p of payments) {
       const key = normalizeCustomerKey(p.customerKey || p.customerName);
-      if (!key) continue;
+      if (!key || deletedKeys.has(key)) continue;
       if (!map[key]) {
         const created = await ensureUniqueCustomer(p.customerName);
+        if (created?.isDeleted) {
+          deletedKeys.add(key);
+          continue;
+        }
         map[key] = {
           id: created?._id?.toString() || '',
           customerKey: key,
@@ -134,7 +159,11 @@ router.get('/', async (req, res) => {
           lastDate: p.date
         };
       }
-      map[key].totalPaid += Number(p.amount) || 0;
+      if (p.entryType === 'add') {
+        map[key].totalBilled += Number(p.amount) || 0;
+      } else {
+        map[key].totalPaid += Number(p.amount) || 0;
+      }
     }
 
     const customers = Object.values(map)
@@ -152,7 +181,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-// POST create a new unique customer (rejects duplicates with 409)
+// POST create a new unique customer (or restore soft-deleted customer)
 router.post('/', async (req, res) => {
   try {
     const cleanName = normalizeCustomerName(req.body.name);
@@ -161,20 +190,45 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Valid customer name is required' });
     }
 
+    const initialBalance = Number(req.body.initialBalance || 0);
+    const phone = req.body.phone ? String(req.body.phone).trim() : '';
+
     const existing = await Customer.findOne({ customerKey: key });
-    if (existing) {
+    if (existing && !existing.isDeleted) {
       return res.status(409).json({
         error: `Customer "${existing.name}" already exists! Customer name must be unique.`
       });
     }
 
-    const created = await Customer.create({
-      name: cleanName,
-      customerKey: key,
-      phone: req.body.phone ? String(req.body.phone).trim() : ''
-    });
+    let customerDoc;
+    if (existing && existing.isDeleted) {
+      existing.name = cleanName;
+      if (req.body.phone !== undefined) existing.phone = phone;
+      existing.isDeleted = false;
+      existing.deletedAt = null;
+      await existing.save();
+      customerDoc = existing;
+    } else {
+      customerDoc = await Customer.create({
+        name: cleanName,
+        customerKey: key,
+        phone
+      });
+    }
 
-    res.status(201).json(created);
+    if (!isNaN(initialBalance) && initialBalance > 0) {
+      await CustomerPayment.create({
+        customerName: customerDoc.name,
+        customerKey: customerDoc.customerKey,
+        date: new Date().toISOString().slice(0, 10),
+        amount: initialBalance,
+        entryType: 'add',
+        paymentMode: 'Manual',
+        note: req.body.note ? String(req.body.note).trim() : 'Opening Old Balance'
+      });
+    }
+
+    res.status(201).json(customerDoc);
   } catch (err) {
     if (err.code === 11000) {
       return res.status(409).json({
@@ -189,7 +243,9 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const existing = await Customer.findById(req.params.id);
-    if (!existing) return res.status(404).json({ error: 'Customer not found' });
+    if (!existing || existing.isDeleted) {
+      return res.status(404).json({ error: 'Customer not found' });
+    }
 
     const cleanName =
       req.body.name !== undefined ? normalizeCustomerName(req.body.name) : existing.name;
@@ -235,29 +291,57 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// GET single customer full details (old bills + standalone payments + totals)
+// DELETE soft-delete customer from dashboard only (keep all data in DB)
+router.delete('/:id', async (req, res) => {
+  try {
+    const existing = await Customer.findById(req.params.id);
+    if (!existing || existing.isDeleted) {
+      return res.status(404).json({ error: 'Customer not found' });
+    }
+
+    existing.isDeleted = true;
+    existing.deletedAt = new Date();
+    await existing.save();
+
+    res.json({ success: true, id: req.params.id });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET single customer full details (bills + manual balance entries + totals)
 router.get('/:id/details', async (req, res) => {
   try {
     const customer = await Customer.findById(req.params.id);
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    if (!customer || customer.isDeleted) {
+      return res.status(404).json({ error: 'Customer not found' });
+    }
 
     const [bills, payments] = await Promise.all([
       Bill.find({ customerKey: customer.customerKey }).sort({ timestamp: -1, createdAt: -1 }),
       CustomerPayment.find({ customerKey: customer.customerKey }).sort({ date: -1, createdAt: -1 })
     ]);
 
-    let totalBilled = 0;
+    let legacyBilled = 0;
     let totalPaidOnBills = 0;
     for (const b of bills) {
-      totalBilled += Number(b.subtotal) || 0;
-      totalPaidOnBills += Number(b.amountPaid) || 0;
+      if (b.affectsOldBalance !== false) {
+        legacyBilled += Number(b.subtotal) || 0;
+        totalPaidOnBills += Number(b.amountPaid) || 0;
+      }
     }
 
+    let manualAdded = 0;
     let totalStandalonePaid = 0;
     for (const p of payments) {
-      totalStandalonePaid += Number(p.amount) || 0;
+      if (p.entryType === 'add') {
+        manualAdded += Number(p.amount) || 0;
+      } else {
+        totalStandalonePaid += Number(p.amount) || 0;
+      }
     }
 
+    const totalBilled = Number((legacyBilled + manualAdded).toFixed(2));
     const totalGiven = Number((totalPaidOnBills + totalStandalonePaid).toFixed(2));
     const balance = Number((totalBilled - totalGiven).toFixed(2));
 
@@ -267,7 +351,8 @@ router.get('/:id/details', async (req, res) => {
       payments,
       summary: {
         billsCount: bills.length,
-        totalBilled: Number(totalBilled.toFixed(2)),
+        totalBilled,
+        manualAdded: Number(manualAdded.toFixed(2)),
         totalPaidOnBills: Number(totalPaidOnBills.toFixed(2)),
         totalStandalonePaid: Number(totalStandalonePaid.toFixed(2)),
         totalGiven,
@@ -287,10 +372,16 @@ router.get('/balance', async (req, res) => {
     if (!key) {
       return res.json({ exists: false, customerKey: '', customerName: '', balance: 0 });
     }
-    const [balance, customerDoc] = await Promise.all([
-      getCustomerBalanceByKey(key, excludeBillId || null),
-      Customer.findOne({ customerKey: key })
-    ]);
+    const customerDoc = await Customer.findOne({ customerKey: key });
+    if (customerDoc?.isDeleted) {
+      return res.json({
+        exists: false,
+        customerKey: key,
+        customerName: normalizeCustomerName(name),
+        balance: 0
+      });
+    }
+    const balance = await getCustomerBalanceByKey(key, excludeBillId || null);
     res.json({
       exists: Boolean(customerDoc),
       customerKey: key,
@@ -302,10 +393,10 @@ router.get('/balance', async (req, res) => {
   }
 });
 
-// POST standalone payment towards customer balance
+// POST manual old balance entry ('add' to increase or 'payment' to subtract)
 router.post('/payment', async (req, res) => {
   try {
-    const { customerName, date, amount, paymentMode, note } = req.body;
+    const { customerName, date, amount, entryType, paymentMode, note } = req.body;
     const key = normalizeCustomerKey(customerName);
     if (!key) {
       return res.status(400).json({ error: 'Valid customer name is required' });
@@ -314,14 +405,29 @@ router.post('/payment', async (req, res) => {
       return res.status(400).json({ error: 'Valid amount greater than 0 is required' });
     }
 
-    const customer = await ensureUniqueCustomer(customerName);
+    const existing = await Customer.findOne({ customerKey: key });
+    if (existing?.isDeleted) {
+      return res.status(400).json({
+        error: 'This customer was removed from the dashboard. Re-add them first.'
+      });
+    }
+
+    const customer = existing || (await ensureUniqueCustomer(customerName));
+    const resolvedEntryType = entryType === 'add' ? 'add' : 'payment';
+    const allowedModes = ['Cash', 'GPay', 'PhonePe', 'Manual'];
+    const resolvedMode = allowedModes.includes(paymentMode)
+      ? paymentMode
+      : resolvedEntryType === 'add'
+        ? 'Manual'
+        : 'Cash';
 
     const payment = await CustomerPayment.create({
       customerName: customer.name,
       customerKey: customer.customerKey,
       date: date || new Date().toISOString().slice(0, 10),
       amount: Number(amount),
-      paymentMode: ['Cash', 'GPay', 'PhonePe'].includes(paymentMode) ? paymentMode : 'Cash',
+      entryType: resolvedEntryType,
+      paymentMode: resolvedMode,
       note: note ? String(note).trim() : ''
     });
 
